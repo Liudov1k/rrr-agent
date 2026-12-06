@@ -177,34 +177,54 @@ def _wait_until_fetchable(base: str, seconds: float = 45) -> None:
         if _probe_ready(base):
             return
         time.sleep(1)
-    raise ValueError("Nuotraukos adresas dar nepasiekiamas. Palauk kelias sekundes ir spausk Kelti dar kartą.")
+    raise ValueError("Nuotraukos adreso šį kartą nepavyko atidaryti. Spausk Kelti dar kartą.")
+
+
+def _local_photo_port() -> int:
+    server = _bridge.get("server")
+    if isinstance(server, ThreadingHTTPServer):
+        return int(server.server_address[1])
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _photo_handler())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _bridge["server"] = server
+    return int(server.server_address[1])
+
+
+def _drop_tunnel() -> None:
+    proc = _bridge.get("proc")
+    if isinstance(proc, subprocess.Popen):
+        _stop(proc)
+    _bridge["proc"] = None
+    _bridge["base"] = ""
 
 
 def ensure_photo_base() -> str:
-    """Vienas nuotraukų ryšys visam langui, kad kiekviena kita prekė nekeltų jo iš naujo."""
+    """Jei senas trycloudflare vardas iš DNS dingo, tame pačiame kėlime atidaromas naujas."""
     with _bridge_lock:
         proc = _bridge.get("proc")
         base = str(_bridge.get("base") or "")
-        alive = base and isinstance(proc, subprocess.Popen) and proc.poll() is None
-        if not alive:
-            if isinstance(proc, subprocess.Popen):
-                _stop(proc)
-            server = ThreadingHTTPServer(("127.0.0.1", 0), _photo_handler())
-            port = int(server.server_address[1])
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+        alive = bool(base) and isinstance(proc, subprocess.Popen) and proc.poll() is None
+        if alive and _probe_ready(base):
+            return base
+        _drop_tunnel()
+        port = _local_photo_port()
+        last_error = "Nuotraukos adreso šį kartą nepavyko atidaryti. Spausk Kelti dar kartą."
+        for _attempt in range(2):
             try:
                 opened, ready = _open_tunnel(port)
-            except Exception:
-                server.shutdown()
-                server.server_close()
-                raise
+            except Exception as exc:
+                last_error = str(exc)
+                continue
+            try:
+                _wait_until_fetchable(ready, 30)
+            except ValueError as exc:
+                _stop(opened)
+                last_error = str(exc)
+                continue
             _bridge["base"] = ready
             _bridge["proc"] = opened
-            _bridge["server"] = server
-            base = ready
-        if not _probe_ready(base):
-            _wait_until_fetchable(base, 20 if alive else 45)
-        return base
+            return ready
+        raise ValueError(last_error)
 
 
 def _stop(proc: subprocess.Popen[str] | None) -> None:

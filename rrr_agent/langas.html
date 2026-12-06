@@ -761,6 +761,29 @@
     });
 
     let catalog = [];
+    const pinnedCars = [
+      { id: "4", pavadinimas: "Land Rover Defender 1997" },
+      { id: "15", pavadinimas: "Land Rover Defender 2000" },
+      { id: "18", pavadinimas: "Land Rover Defender 2010" }
+    ];
+
+    function carById(id) {
+      return catalog.find((item) => item.id === String(id)) || pinnedCars.find((item) => item.id === String(id));
+    }
+
+    function showDefaultCars(extraIds) {
+      const ids = pinnedCars.map((item) => item.id);
+      (extraIds || []).forEach((id) => {
+        const value = String(id);
+        if (value && !ids.includes(value)) ids.push(value);
+      });
+      cars.replaceChildren();
+      ids.forEach((id) => {
+        const car = carById(id);
+        if (car) cars.append(carCard(car));
+      });
+      refresh();
+    }
 
     function escapeHtml(value) {
       return String(value).replace(/[&<>"]/g, (char) => ({
@@ -879,7 +902,6 @@
       .then((response) => response.json())
       .then((data) => {
         catalog = data.automobiliai || [];
-        const pinned = ["4", "15", "18"];
         let remembered = [];
         try {
           const raw = JSON.parse(localStorage.getItem("rrr-automobiliai") || "null");
@@ -887,17 +909,7 @@
         } catch {
           remembered = [];
         }
-        const source = remembered.length ? remembered : pinned;
-        const chosen = source
-          .map((id) => catalog.find((item) => item.id === id))
-          .filter(Boolean);
-        if (chosen.length) chosen.forEach((car) => cars.append(carCard(car)));
-        else {
-          cars.append(carCard());
-          cars.append(carCard());
-          cars.append(carCard());
-        }
-        refresh();
+        showDefaultCars(remembered);
       })
       .catch(() => {
         cars.append(carCard());
@@ -1073,6 +1085,12 @@
       form.querySelector("#pozicija").value = "";
       form.querySelector("#kokybe").value = "0";
       form.querySelector("#vairas").value = "0";
+      form.querySelectorAll("input[type=file]").forEach((input) => {
+        input.value = "";
+      });
+      categoryList.hidden = true;
+      showDefaultCars();
+      form.querySelector("[name=manufacturer_code]").focus();
     }
   </script>
 </body>
