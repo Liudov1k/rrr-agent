@@ -45,6 +45,60 @@ class ListingsTest(unittest.TestCase):
         self.assertEqual(car_ids, [10, 11, 12])
         self.assertEqual({draft["detale"]["mechanic"] for draft in drafts}, {6})
         self.assertEqual(len(set(external_ids)), 3)
+        self.assertTrue(all("-k42-" in item for item in external_ids))
+
+    def test_two_names_create_separate_listings(self):
+        drafts = build_drafts(
+            {
+                "detale": PART,
+                "kategorijos": [
+                    {"id": 10, "pavadinimas": "Zibintas"},
+                    {"id": 20, "pavadinimas": "Bamperis"},
+                ],
+                "automobiliai": [
+                    {"pavadinimas": "Defender", "car_id": 4},
+                    {"pavadinimas": "Discovery", "car_id": 2},
+                ],
+            }
+        )
+        self.assertEqual(len(drafts), 4)
+        self.assertEqual([draft["detale"]["category_id"] for draft in drafts], [10, 20, 10, 20])
+        self.assertEqual(len({draft["detale"]["external_id"] for draft in drafts}), 4)
+        self.assertIn("k10", drafts[0]["detale"]["external_id"])
+        self.assertIn("k20", drafts[1]["detale"]["external_id"])
+
+    def test_different_name_does_not_rewrite_old_listing(self):
+        class FakeClient:
+            def __init__(self):
+                self.calls = []
+
+            def post(self, path, fields=None):
+                self.calls.append(path)
+                if path == "/crm/importPart":
+                    raise RrrApiError("PART exist", "R400", {"part_id": 5, "msg": "PART exist"})
+                if str(path).startswith("/get/part/"):
+                    return {"status_code": "R200", "category_id": 1}
+                raise AssertionError(path)
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "dalis.json"
+            save_draft(
+                path,
+                {
+                    "detale": {
+                        "car_id": 4,
+                        "category_id": 9,
+                        "quality": 0,
+                        "status": 0,
+                        "external_id": "kodas-k9-defender",
+                        "photo": "https://example.com/a.jpg",
+                        "photos": ["https://example.com/a.jpg"],
+                    },
+                },
+            )
+            with self.assertRaises(RrrApiError) as caught:
+                upload_draft(path, FakeClient())
+            self.assertIn("nekeičiau", str(caught.exception))
 
     def test_duplicate_car_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -93,6 +147,8 @@ class ListingsTest(unittest.TestCase):
                 self.calls.append(path)
                 if path == "/crm/importPart":
                     raise RrrApiError("PART exist", "R400", {"part_id": 683, "msg": "PART exist"})
+                if str(path).startswith("/get/part/"):
+                    return {"status_code": "R200", "category_id": 164}
                 return {"status_code": "R200", "msg": "OK", "part_id": fields["part_id"]}
 
         with TemporaryDirectory() as folder:
@@ -116,7 +172,7 @@ class ListingsTest(unittest.TestCase):
             result = upload_draft(path, client)
             self.assertEqual(result["part_id"], 683)
             self.assertTrue(result["atnaujinta"])
-            self.assertEqual(client.calls, ["/crm/importPart", "/crm/updatePart"])
+            self.assertEqual(client.calls, ["/crm/importPart", "/get/part/683", "/crm/updatePart"])
             self.assertEqual(load_draft(path)["detale"]["ovoko_id"], 683)
 
     def test_missing_photo_is_retried(self):

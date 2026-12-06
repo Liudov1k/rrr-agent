@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
+import subprocess
 import threading
 import time
 import unicodedata
@@ -345,6 +347,21 @@ def _prepare_photos() -> None:
     print("Nuotraukų ryšys paruoštas. Kitos prekės kils greičiau.")
 
 
+def _open_form(url: str) -> None:
+    """Atidaro formą Chrome. Jei Chrome nėra, atidaro numatytą naršyklę."""
+    roots = (
+        os.environ.get("PROGRAMFILES", ""),
+        os.environ.get("PROGRAMFILES(X86)", ""),
+        os.environ.get("LOCALAPPDATA", ""),
+    )
+    for root in roots:
+        chrome = Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe"
+        if chrome.is_file():
+            subprocess.Popen([str(chrome), url])
+            return
+    webbrowser.open(url)
+
+
 def serve(host: str = "0.0.0.0", port: int = 8765, open_browser: bool = True) -> None:
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"Kompiuteryje atidaryta: http://127.0.0.1:{port}/")
@@ -358,7 +375,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, open_browser: bool = True) ->
     print("Kol naudoji telefoną, šio lango neuždaryk. Baigęs paspausk Ctrl+C.")
     threading.Thread(target=_prepare_photos, daemon=True).start()
     if open_browser:
-        threading.Timer(0.3, lambda: webbrowser.open(f"http://127.0.0.1:{port}/")).start()
+        threading.Timer(0.3, lambda: _open_form(f"http://127.0.0.1:{port}/")).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

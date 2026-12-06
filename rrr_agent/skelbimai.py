@@ -147,15 +147,38 @@ def _apply_dimensions(part: dict[str, Any], dims: Any) -> dict[str, Any]:
     return part
 
 
+def _category_choices(payload: dict[str, Any], part: dict[str, Any]) -> list[tuple[int, str]]:
+    """Keli dalies pavadinimai. Kiekvienas jų gauna atskirus skelbimus."""
+    choices: list[tuple[int, str]] = []
+    raw = payload.get("kategorijos")
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict):
+                category_id = _integer(item.get("id") or item.get("category_id"), "Kategorija")
+                name = _text(item.get("pavadinimas"))
+            else:
+                category_id = _integer(item, "Kategorija")
+                name = ""
+            if category_id is None or any(existing == category_id for existing, _name in choices):
+                continue
+            choices.append((category_id, name))
+    if not choices and part.get("category_id") is not None:
+        choices.append((int(part["category_id"]), ""))
+    if not choices:
+        raise ValueError("Pasirink bent vieną dalies pavadinimą iš sąrašo.")
+    return choices
+
+
 def build_drafts(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Sukuria po vieną juodraštį kiekvienam automobiliui. Dalies laukai visuose vienodi."""
+    """Sukuria po skelbimą kiekvienam automobilio ir dalies pavadinimo deriniui."""
     cars = payload.get("automobiliai")
     if not isinstance(cars, list) or not cars:
         raise ValueError("Pridėk bent vieną automobilį.")
-    if len(cars) > 30:
-        raise ValueError("Vienu kartu galima kurti ne daugiau kaip 30 skelbimų.")
 
     part = _apply_dimensions(_part_fields(payload.get("detale") or {}), payload.get("matmenys"))
+    categories = _category_choices(payload, part)
+    if len(categories) * len(cars) > 60:
+        raise ValueError("Vienu kartu galima kurti ne daugiau kaip 60 skelbimų.")
     base_code = _slug(_text((payload.get("detale") or {}).get("external_id")) or _text(part.get("manufacturer_code")) or "dalis")
     seen_ids: set[int] = set()
     seen_slugs: set[str] = set()
@@ -184,27 +207,30 @@ def build_drafts(payload: dict[str, Any]) -> list[dict[str, Any]]:
             slug = f"{slug}-{index}"
         seen_slugs.add(slug)
 
-        detale = dict(part)
-        detale["external_id"] = f"{base_code}-{slug}"
-        draft: dict[str, Any] = {
-            "_pavadinimas": title,
-            "detale": detale,
-        }
-        if car_id is not None:
-            detale["car_id"] = car_id
-        else:
-            draft["automobilis"] = {
-                "external_id": f"auto-{slug}",
-                "car_model": car_model,
-                "car_years": car_years,
-                "status": car_status,
-                "ovoko_id": None,
+        for category_id, category_name in categories:
+            detale = dict(part)
+            detale["category_id"] = category_id
+            detale["external_id"] = f"{base_code}-k{category_id}-{slug}"
+            listing_name = f"{category_name} · {title}" if category_name else title
+            draft: dict[str, Any] = {
+                "_pavadinimas": listing_name,
+                "detale": detale,
             }
+            if car_id is not None:
+                detale["car_id"] = car_id
+            else:
+                draft["automobilis"] = {
+                    "external_id": f"auto-{slug}",
+                    "car_model": car_model,
+                    "car_years": car_years,
+                    "status": car_status,
+                    "ovoko_id": None,
+                }
 
-        errors, _warnings = check_draft(draft)
-        if errors:
-            raise ValueError(f"{title}: " + " ".join(errors))
-        drafts.append(draft)
+            errors, _warnings = check_draft(draft)
+            if errors:
+                raise ValueError(f"{listing_name}: " + " ".join(errors))
+            drafts.append(draft)
 
     return drafts
 
@@ -265,6 +291,23 @@ def _photo_not_ready(exc: RrrApiError) -> bool:
     return "file does not exist" in str(exc).lower()
 
 
+def _remote_category(client: RrrClient, part_id: Any) -> str:
+    """Grąžina jau esamo skelbimo kategoriją. Jei Ovoko neatsako, paliekama tuščia."""
+    try:
+        payload = client.post(f"/get/part/{part_id}")
+    except RrrApiError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    for key in ("data", "list", "part"):
+        section = payload.get(key)
+        if isinstance(section, dict) and section.get("category_id") not in (None, ""):
+            return str(section["category_id"])
+    if payload.get("category_id") not in (None, ""):
+        return str(payload["category_id"])
+    return ""
+
+
 def _existing_part_id(exc: RrrApiError) -> Any:
     payload = exc.payload if isinstance(exc.payload, dict) else {}
     if exc.status_code == "R400" and payload.get("part_id") and "exist" in str(exc).lower():
@@ -297,6 +340,13 @@ def upload_draft(path: Path, client: RrrClient) -> dict[str, Any]:
         except RrrApiError as exc:
             part_id = _existing_part_id(exc)
             if part_id is not None:
+                new_category = str(payload.get("category_id") or "")
+                old_category = _remote_category(client, part_id)
+                if old_category and new_category and old_category != new_category:
+                    raise RrrApiError(
+                        "Šis kodas šiai mašinai jau įkeltas su kitu dalies pavadinimu. "
+                        "Seno skelbimo nekeičiau."
+                    )
                 created_part = client.post("/crm/updatePart", {**payload, "part_id": part_id})
                 created_part["part_id"] = part_id
                 updated = True

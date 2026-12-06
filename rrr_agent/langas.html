@@ -190,15 +190,22 @@
     }
     .plus { font-size: 22px; line-height: 1; font-weight: 500; }
     .tile-title { font-size: 14px; font-weight: 650; line-height: 1.25; }
-    .tile-actions { display: grid; gap: 4px; margin-top: 8px; }
+    .tile-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
     .tile-actions label {
       position: relative;
-      display: block;
-      min-height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: #e8f0ff;
       color: var(--blue);
-      font-size: 13px;
-      font-weight: 650;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
     }
+    .tile-actions label + label { background: #eef2f6; }
     .tile-actions input {
       position: absolute;
       inset: 0;
@@ -208,6 +215,7 @@
       padding: 0;
       border: 0;
       opacity: 0;
+      cursor: pointer;
       font-size: 16px;
     }
     .cars { display: grid; gap: 12px; }
@@ -233,8 +241,9 @@
     .hint { margin: 8px 0 0; color: #667085; font-size: 12px; }
     .gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
     .gallery:empty { display: none; }
-    .shot { position: relative; margin: 0; }
-    .shot img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #eef2f6; }
+    .shot { position: relative; margin: 0; cursor: grab; touch-action: none; }
+    .shot.drag { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .shot img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #eef2f6; pointer-events: none; }
     .shot button { position: absolute; top: 6px; right: 6px; padding: 6px 10px; }
     .shot span { display: block; margin-top: 4px; font-size: 12px; color: #667085; font-weight: 500; }
     .result ul { margin: 8px 0 0; padding-left: 18px; }
@@ -260,7 +269,7 @@
               <label>Fotografuoti
                 <input class="kodo-nuotrauka" type="file" accept="image/*" capture="environment">
               </label>
-              <label>Iš galerijos
+              <label>Pridėti iš galerijos
                 <input class="kodo-nuotrauka" type="file" accept="image/*">
               </label>
             </div>
@@ -284,13 +293,14 @@
                 <label>Fotografuoti
                   <input class="nuotrauka" type="file" accept="image/*" capture="environment">
                 </label>
-                <label>Iš galerijos
+                <label>Pridėti iš galerijos
                   <input class="nuotrauka" type="file" accept="image/*" multiple>
                 </label>
               </div>
             </div>
           </div>
           <div id="galerija" class="gallery"></div>
+          <p class="hint">Patempk nuotrauką į pirmą vietą. Tik pirmoji būna pagrindinė.</p>
           <p class="photo-status" id="nuotrauku-busena"></p>
         </div>
       </section>
@@ -306,11 +316,13 @@
           <button class="text-link" type="button" id="prideti-koda">Pridėti kodą</button>
 
           <div class="cat" id="kategorija">
-            <input class="field selectish" id="kategorija-paieska" autocomplete="off" required placeholder=" ">
+            <input class="field selectish" id="kategorija-paieska" autocomplete="off" placeholder=" ">
             <span class="ghost-label">Kategorija <i>*</i></span>
             <input type="hidden" name="category_id" id="kategorija-id">
             <div class="cat-list" id="kategoriju-sarasas" hidden></div>
           </div>
+          <div id="pasirinktos-kategorijos" class="stack"></div>
+          <p class="hint">Galima pridėti kelis pavadinimus. Kiekvienas sukurs atskirus skelbimus.</p>
 
           <div class="pair">
             <label class="boxed">
@@ -383,7 +395,7 @@
         </div>
         <p class="preview" id="preview">Kraunami automobiliai...</p>
         <div class="cars" id="automobiliai"></div>
-        <p class="hint">Kiekvienas automobilis gaus atskirą skelbimą su tais pačiais dalies duomenimis.</p>
+        <p class="hint">Naujas automobilis atsiranda viršuje. Kiekvienas automobilis ir kiekvienas pavadinimas gauna atskirą skelbimą.</p>
       </section>
 
       <div class="actions">
@@ -404,6 +416,8 @@
     const categorySearch = document.querySelector("#kategorija-paieska");
     const categoryId = document.querySelector("#kategorija-id");
     const categoryList = document.querySelector("#kategoriju-sarasas");
+    const chosenCategories = [];
+    let codeUrl = "";
     const codeInput = document.querySelector("[name=manufacturer_code]");
     const codeMemoryKey = "rrr-kodai";
 
@@ -426,25 +440,58 @@
 
     function rememberCurrentCode() {
       const key = codeKey(codeInput.value);
-      if (!key || !categoryId.value) return;
+      const last = chosenCategories[chosenCategories.length - 1];
+      if (!key || !last) return;
       const map = loadCodeMap();
-      map[key] = { id: categoryId.value, pavadinimas: categorySearch.value };
+      map[key] = { id: last.id, pavadinimas: last.pavadinimas };
       saveCodeMap(map);
     }
 
     let codeLookup = 0;
 
+    function drawCategories() {
+      const box = document.querySelector("#pasirinktos-kategorijos");
+      box.replaceChildren();
+      chosenCategories.forEach((item, index) => {
+        const row = document.createElement("div");
+        row.className = "extra-code";
+        const name = document.createElement("span");
+        name.textContent = item.pavadinimas;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ghost";
+        remove.textContent = "Šalinti";
+        remove.addEventListener("click", () => {
+          chosenCategories.splice(index, 1);
+          drawCategories();
+        });
+        row.append(name, remove);
+        box.append(row);
+      });
+      categoryId.value = chosenCategories[0] ? chosenCategories[0].id : "";
+    }
+
+    function addCategory(id, name) {
+      const category = { id: String(id), pavadinimas: name };
+      if (!chosenCategories.some((item) => item.id === category.id)) chosenCategories.push(category);
+      categorySearch.value = "";
+      categorySearch.setCustomValidity("");
+      categoryList.hidden = true;
+      drawCategories();
+    }
+
     function fillCategoryById(id) {
+      if (chosenCategories.length) return false;
       const button = [...categoryList.querySelectorAll("button")].find((item) => item.dataset.id === String(id));
       if (!button) return false;
-      chooseCategory(button, true);
+      addCategory(button.dataset.id, button.textContent);
       return true;
     }
 
     function applyRememberedCategory() {
       const key = codeKey(codeInput.value);
       const typed = codeInput.value.trim();
-      if (!key) return;
+      if (!key || chosenCategories.length) return;
       const saved = loadCodeMap()[key];
       if (saved) fillCategoryById(saved.id);
       if (key.length < 3) return;
@@ -459,7 +506,7 @@
             const map = loadCodeMap();
             map[key] = { id: String(data.id), pavadinimas: button ? button.textContent : (map[key] || {}).pavadinimas || "" };
             saveCodeMap(map);
-            if (button) chooseCategory(button, true);
+            if (button && !chosenCategories.length) addCategory(button.dataset.id, button.textContent);
           })
           .catch(() => {});
       }, 400);
@@ -527,12 +574,9 @@
       categoryList.hidden = false;
     }
 
-    function chooseCategory(button, silent) {
-      categoryId.value = button.dataset.id;
-      categorySearch.value = button.textContent;
-      categorySearch.setCustomValidity("");
-      categoryList.hidden = true;
-      if (!silent) rememberCurrentCode();
+    function chooseCategory(button) {
+      addCategory(button.dataset.id, button.textContent);
+      rememberCurrentCode();
     }
 
     categorySearch.addEventListener("focus", filterCategories);
@@ -554,32 +598,71 @@
       if (!document.querySelector("#kategorija").contains(event.target)) categoryList.hidden = true;
     });
 
-    function drawList(list, container, labelFor) {
+    function drawList(list, container, labelFor, movable) {
       container.innerHTML = "";
       list.forEach((url, index) => {
         const figure = document.createElement("figure");
         figure.className = "shot";
         const image = document.createElement("img");
         image.src = url;
-        image.alt = labelFor(index);
+        image.alt = labelFor(index, url);
         const caption = document.createElement("span");
-        caption.textContent = labelFor(index);
+        caption.textContent = labelFor(index, url);
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "ghost";
         remove.textContent = "Šalinti";
         remove.addEventListener("click", () => {
+          if (url === codeUrl) codeUrl = "";
           list.splice(index, 1);
+          if (list === picked) codePicked.splice(0, codePicked.length, ...(codeUrl ? [codeUrl] : []));
           drawAll();
         });
+        if (movable) {
+          figure.addEventListener("pointerdown", (event) => {
+            if (event.target.closest("button")) return;
+            figure.classList.add("drag");
+            figure.setPointerCapture(event.pointerId);
+            const start = index;
+            const finish = (endEvent) => {
+              figure.classList.remove("drag");
+              figure.removeEventListener("pointerup", finish);
+              figure.removeEventListener("pointercancel", finish);
+              const element = document.elementFromPoint(endEvent.clientX, endEvent.clientY);
+              const shot = element && element.closest(".shot");
+              const shots = [...container.querySelectorAll(".shot")];
+              const target = shot && shot.parentElement === container ? shots.indexOf(shot) : start;
+              if (target < 0 || target === start) return;
+              const [item] = list.splice(start, 1);
+              list.splice(target, 0, item);
+              drawAll();
+            };
+            figure.addEventListener("pointerup", finish);
+            figure.addEventListener("pointercancel", finish);
+          });
+        }
         figure.append(image, remove, caption);
         container.append(figure);
       });
     }
 
     function drawAll() {
-      drawList(codePicked, codeGallery, () => "Kodo nuotrauka");
-      drawList(picked, gallery, (index) => (index === 0 ? "Pagrindinė" : `Nuotrauka ${index + 1}`));
+      drawList(codePicked, codeGallery, () => "Kodo nuotrauka", false);
+      drawList(picked, gallery, (index, url) => {
+        const name = index === 0 ? "Pagrindinė" : `Nuotrauka ${index + 1}`;
+        return url === codeUrl ? `${name} · kodas` : name;
+      }, true);
+    }
+
+    function placeCodePhoto(url) {
+      if (codeUrl && codeUrl !== url) {
+        const at = picked.indexOf(codeUrl);
+        if (at >= 0) picked.splice(at, 1);
+      }
+      if (!picked.includes(url)) picked.unshift(url);
+      codeUrl = url;
+      codePicked.splice(0, codePicked.length, url);
+      drawAll();
     }
 
     async function preparePhoto(file) {
@@ -653,6 +736,7 @@
         const files = [...event.target.files];
         event.target.value = "";
         await uploadPhotos(files, codePicked, 1, codeGallery);
+        if (codePicked[0] && !String(codePicked[0]).startsWith("blob:")) placeCodePhoto(codePicked[0]);
       });
     });
 
@@ -708,21 +792,17 @@
     function carCard(selected) {
       const card = document.createElement("article");
       card.className = "car";
-      const options = catalog.map((car) => {
-        const picked = selected && selected.id === car.id ? " selected" : "";
-        return `<option value="${escapeHtml(car.id)}"${picked}>${escapeHtml(car.pavadinimas)}</option>`;
-      }).join("");
       card.innerHTML = `
         <header>
           <strong>Automobilis</strong>
           <button class="ghost" type="button" data-remove>Pašalinti</button>
         </header>
         <div class="grid">
-          <label class="wide">Automobilis
-            <select name="pasirinkimas">
-              <option value="">Pasirink arba pataisyk žemiau</option>
-              ${options}
-            </select>
+          <label class="wide">Ieškoti automobilio
+            <div class="cat">
+              <input class="field" name="masinos-paieska" autocomplete="off" placeholder="Rašyk, pvz. Defender 2000">
+              <div class="cat-list" hidden></div>
+            </div>
           </label>
           <label class="wide">Pavadinimas
             <input name="pavadinimas" required placeholder="Land Rover Defender 1997" value="${selected ? escapeHtml(selected.pavadinimas) : ""}">
@@ -746,17 +826,40 @@
           </div>
         </details>
       `;
-      const choice = card.querySelector("[name=pasirinkimas]");
-      choice.addEventListener("change", () => {
-        const car = catalog.find((item) => item.id === choice.value);
-        if (!car) return;
-        card.querySelector("[name=pavadinimas]").value = car.pavadinimas;
-        card.querySelector("[name=car_id]").value = car.id;
-        refresh();
-      });
-      card.querySelector("[name=car_id]").addEventListener("input", () => {
-        const match = catalog.find((item) => item.id === card.querySelector("[name=car_id]").value.trim());
-        choice.value = match ? match.id : "";
+      const search = card.querySelector("[name=masinos-paieska]");
+      const list = card.querySelector(".cat-list");
+      function showCars() {
+        const words = foldText(search.value.trim()).split(/\s+/).filter(Boolean);
+        const matches = catalog.filter((car) => {
+          const name = foldText(car.pavadinimas);
+          return words.every((word) => name.includes(word));
+        }).slice(0, 20);
+        list.replaceChildren();
+        if (!matches.length) {
+          const note = document.createElement("p");
+          note.textContent = catalog.length ? "Tokios mašinos nėra." : "Automobilių sąrašas dar kraunasi.";
+          list.append(note);
+        }
+        matches.forEach((car) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = car.pavadinimas;
+          button.addEventListener("click", () => {
+            card.querySelector("[name=pavadinimas]").value = car.pavadinimas;
+            card.querySelector("[name=car_id]").value = car.id;
+            search.value = car.pavadinimas;
+            list.hidden = true;
+            refresh();
+          });
+          list.append(button);
+        });
+        list.hidden = false;
+      }
+      search.addEventListener("focus", showCars);
+      search.addEventListener("input", showCars);
+      list.addEventListener("mousedown", (event) => event.preventDefault());
+      document.addEventListener("click", (event) => {
+        if (!card.contains(event.target)) list.hidden = true;
       });
       card.querySelector("[data-remove]").addEventListener("click", () => {
         if (cars.children.length === 1) return;
@@ -784,8 +887,10 @@
     }
 
     document.querySelector("#prideti").addEventListener("click", () => {
-      cars.append(carCard());
+      const card = carCard();
+      cars.prepend(card);
       refresh();
+      card.querySelector("[name=masinos-paieska]").focus();
     });
 
     fetch("/api/automobiliai")
@@ -878,8 +983,8 @@
     document.querySelector("#forma").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
-      if (!categoryId.value) {
-        categorySearch.setCustomValidity("Pasirink kategoriją iš sąrašo.");
+      if (!chosenCategories.length) {
+        categorySearch.setCustomValidity("Pasirink dalies pavadinimą iš sąrašo.");
         categorySearch.reportValidity();
         categorySearch.focus();
         filterCategories();
@@ -888,15 +993,16 @@
       categorySearch.setCustomValidity("");
       rememberCurrentCode();
       const data = new FormData(form);
-      const photos = [...codePicked, ...picked].filter((url) => (
+      const photos = picked.filter((url) => (
         url.startsWith("/nuotraukos/") || url.startsWith("http://") || url.startsWith("https://")
       ));
       const optionalCodes = [...form.querySelectorAll("[name=extra_code]")]
         .map((input) => input.value.trim())
         .filter(Boolean);
       const payload = {
+        kategorijos: chosenCategories.map((item) => ({ id: item.id, pavadinimas: item.pavadinimas })),
         detale: {
-          category_id: data.get("category_id"),
+          category_id: chosenCategories[0].id,
           quality: data.get("quality"),
           status: data.get("status"),
           mechanic: data.get("mechanic") || "6",
@@ -969,8 +1075,11 @@
       document.querySelector("#nuotrauku-busena").textContent = "";
       form.querySelector("[name=manufacturer_code]").value = "";
       document.querySelector("#papildomi-kodai").replaceChildren();
+      chosenCategories.splice(0, chosenCategories.length);
+      drawCategories();
       categorySearch.value = "";
       categoryId.value = "";
+      codeUrl = "";
       form.querySelector("[name=sticker_note]").value = "";
       stickerCount.textContent = "0/32";
       form.querySelector("[name=notes]").value = defaultNotes;
