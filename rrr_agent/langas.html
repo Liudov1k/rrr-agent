@@ -417,7 +417,6 @@
     const categoryId = document.querySelector("#kategorija-id");
     const categoryList = document.querySelector("#kategoriju-sarasas");
     const chosenCategories = [];
-    let codeUrl = "";
     const codeInput = document.querySelector("[name=manufacturer_code]");
     const codeMemoryKey = "rrr-kodai";
 
@@ -613,9 +612,7 @@
         remove.className = "ghost";
         remove.textContent = "Šalinti";
         remove.addEventListener("click", () => {
-          if (url === codeUrl) codeUrl = "";
           list.splice(index, 1);
-          if (list === picked) codePicked.splice(0, codePicked.length, ...(codeUrl ? [codeUrl] : []));
           drawAll();
         });
         if (movable) {
@@ -648,21 +645,7 @@
 
     function drawAll() {
       drawList(codePicked, codeGallery, () => "Kodo nuotrauka", false);
-      drawList(picked, gallery, (index, url) => {
-        const name = index === 0 ? "Pagrindinė" : `Nuotrauka ${index + 1}`;
-        return url === codeUrl ? `${name} · kodas` : name;
-      }, true);
-    }
-
-    function placeCodePhoto(url) {
-      if (codeUrl && codeUrl !== url) {
-        const at = picked.indexOf(codeUrl);
-        if (at >= 0) picked.splice(at, 1);
-      }
-      if (!picked.includes(url)) picked.unshift(url);
-      codeUrl = url;
-      codePicked.splice(0, codePicked.length, url);
-      drawAll();
+      drawList(picked, gallery, (index) => (index === 0 ? "Pagrindinė" : `Nuotrauka ${index + 1}`), true);
     }
 
     async function preparePhoto(file) {
@@ -736,7 +719,6 @@
         const files = [...event.target.files];
         event.target.value = "";
         await uploadPhotos(files, codePicked, 1, codeGallery);
-        if (codePicked[0] && !String(codePicked[0]).startsWith("blob:")) placeCodePhoto(codePicked[0]);
       });
     });
 
@@ -993,8 +975,10 @@
       categorySearch.setCustomValidity("");
       rememberCurrentCode();
       const data = new FormData(form);
-      const photos = picked.filter((url) => (
-        url.startsWith("/nuotraukos/") || url.startsWith("http://") || url.startsWith("https://")
+      const photos = [...picked, ...codePicked].filter((url, index, all) => (
+        all.indexOf(url) === index && (
+          url.startsWith("/nuotraukos/") || url.startsWith("http://") || url.startsWith("https://")
+        )
       ));
       const optionalCodes = [...form.querySelectorAll("[name=extra_code]")]
         .map((input) => input.value.trim())
@@ -1079,7 +1063,6 @@
       drawCategories();
       categorySearch.value = "";
       categoryId.value = "";
-      codeUrl = "";
       form.querySelector("[name=sticker_note]").value = "";
       stickerCount.textContent = "0/32";
       form.querySelector("[name=notes]").value = defaultNotes;
