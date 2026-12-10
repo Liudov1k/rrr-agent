@@ -71,13 +71,15 @@ class ListingsTest(unittest.TestCase):
         class FakeClient:
             def __init__(self):
                 self.calls = []
+                self.sent = []
 
             def post(self, path, fields=None):
                 self.calls.append(path)
-                if path == "/crm/importPart":
+                self.sent.append(fields or {})
+                if path == "/crm/importPart" and fields.get("external_id") == "kodas-k9-defender":
                     raise RrrApiError("PART exist", "R400", {"part_id": 5, "msg": "PART exist"})
-                if str(path).startswith("/get/part/"):
-                    return {"status_code": "R200", "category_id": 1}
+                if path == "/crm/importPart":
+                    return {"status_code": "R200", "part_id": 6}
                 raise AssertionError(path)
 
         with TemporaryDirectory() as folder:
@@ -90,15 +92,21 @@ class ListingsTest(unittest.TestCase):
                         "category_id": 9,
                         "quality": 0,
                         "status": 0,
+                        "manufacturer_code": "KODAS",
                         "external_id": "kodas-k9-defender",
                         "photo": "https://example.com/a.jpg",
                         "photos": ["https://example.com/a.jpg"],
                     },
                 },
             )
-            with self.assertRaises(RrrApiError) as caught:
-                upload_draft(path, FakeClient())
-            self.assertIn("nekeičiau", str(caught.exception))
+            client = FakeClient()
+            result = upload_draft(path, client)
+            self.assertEqual(result["part_id"], 6)
+            self.assertNotIn("atnaujinta", result)
+            self.assertEqual(client.calls, ["/crm/importPart", "/crm/importPart"])
+            self.assertEqual(client.sent[1]["manufacturer_code"], "KODAS")
+            self.assertNotEqual(client.sent[1]["external_id"], "kodas-k9-defender")
+            self.assertNotIn("/crm/updatePart", client.calls)
 
     def test_duplicate_car_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -145,11 +153,11 @@ class ListingsTest(unittest.TestCase):
 
             def post(self, path, fields=None):
                 self.calls.append(path)
-                if path == "/crm/importPart":
+                if path == "/crm/importPart" and self.calls.count("/crm/importPart") == 1:
                     raise RrrApiError("PART exist", "R400", {"part_id": 683, "msg": "PART exist"})
-                if str(path).startswith("/get/part/"):
-                    return {"status_code": "R200", "category_id": 164}
-                return {"status_code": "R200", "msg": "OK", "part_id": fields["part_id"]}
+                if path == "/crm/importPart":
+                    return {"status_code": "R200", "part_id": 700}
+                raise AssertionError(path)
 
         with TemporaryDirectory() as folder:
             path = Path(folder) / "dalis.json"
@@ -163,6 +171,8 @@ class ListingsTest(unittest.TestCase):
                         "quality": 0,
                         "status": 0,
                         "price": 50,
+                        "manufacturer_code": "STC0985",
+                        "external_id": "stc0985-k164-defender",
                         "photo": "https://example.com/a.jpg",
                         "photos": ["https://example.com/a.jpg"],
                     },
@@ -170,10 +180,11 @@ class ListingsTest(unittest.TestCase):
             )
             client = FakeClient()
             result = upload_draft(path, client)
-            self.assertEqual(result["part_id"], 683)
-            self.assertTrue(result["atnaujinta"])
-            self.assertEqual(client.calls, ["/crm/importPart", "/get/part/683", "/crm/updatePart"])
-            self.assertEqual(load_draft(path)["detale"]["ovoko_id"], 683)
+            self.assertEqual(result["part_id"], 700)
+            self.assertNotIn("atnaujinta", result)
+            self.assertEqual(client.calls, ["/crm/importPart", "/crm/importPart"])
+            self.assertNotIn("/crm/updatePart", client.calls)
+            self.assertEqual(load_draft(path)["detale"]["ovoko_id"], 700)
 
     def test_missing_photo_is_retried(self):
         class FakeClient:

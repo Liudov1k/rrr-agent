@@ -1028,6 +1028,8 @@
           status: card.querySelector("[name=car_status]").value
         }))
       };
+      const submitButton = document.querySelector("#kelti");
+      submitButton.disabled = true;
       result.className = "result";
       result.textContent = "Kuriami skelbimai...";
       let answer;
@@ -1049,6 +1051,8 @@
         result.textContent = "Serveris neatsakė. Bandyk dar kartą.";
         result.scrollIntoView({ block: "nearest" });
         return;
+      } finally {
+        submitButton.disabled = false;
       }
       result.className = "result ok";
       const items = answer.skelbimai.map((item) => {

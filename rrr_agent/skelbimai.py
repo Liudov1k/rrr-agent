@@ -291,21 +291,11 @@ def _photo_not_ready(exc: RrrApiError) -> bool:
     return "file does not exist" in str(exc).lower()
 
 
-def _remote_category(client: RrrClient, part_id: Any) -> str:
-    """Grąžina jau esamo skelbimo kategoriją. Jei Ovoko neatsako, paliekama tuščia."""
-    try:
-        payload = client.post(f"/get/part/{part_id}")
-    except RrrApiError:
-        return ""
-    if not isinstance(payload, dict):
-        return ""
-    for key in ("data", "list", "part"):
-        section = payload.get(key)
-        if isinstance(section, dict) and section.get("category_id") not in (None, ""):
-            return str(section["category_id"])
-    if payload.get("category_id") not in (None, ""):
-        return str(payload["category_id"])
-    return ""
+def _fresh_external_id(current: str) -> str:
+    """Naujas vietinis numeris, kad tas pats kodas taptų kitu skelbimu."""
+    stamp = datetime.now().strftime("%m%d%H%M%S%f")
+    base = current or "dalis"
+    return f"{base}-{stamp}"[:80]
 
 
 def _existing_part_id(exc: RrrApiError) -> Any:
@@ -331,26 +321,24 @@ def upload_draft(path: Path, client: RrrClient) -> dict[str, Any]:
         return {"part_id": draft["detale"]["ovoko_id"], "jau_buvo": True}
 
     payload = part_payload(draft)
-    updated = False
     created_part: dict[str, Any] | None = None
+    gave_new_identity = False
     for attempt in range(4):
         try:
             created_part = client.post("/crm/importPart", payload)
             break
         except RrrApiError as exc:
-            part_id = _existing_part_id(exc)
-            if part_id is not None:
-                new_category = str(payload.get("category_id") or "")
-                old_category = _remote_category(client, part_id)
-                if old_category and new_category and old_category != new_category:
-                    raise RrrApiError(
-                        "Šis kodas šiai mašinai jau įkeltas su kitu dalies pavadinimu. "
-                        "Seno skelbimo nekeičiau."
-                    )
-                created_part = client.post("/crm/updatePart", {**payload, "part_id": part_id})
-                created_part["part_id"] = part_id
-                updated = True
-                break
+            if _existing_part_id(exc) is not None and not gave_new_identity:
+                gave_new_identity = True
+                payload = {
+                    **payload,
+                    "external_id": _fresh_external_id(str(payload.get("external_id") or "")),
+                }
+                continue
+            if _existing_part_id(exc) is not None:
+                raise RrrApiError(
+                    "Šis kodas jau įkeltas, o naujo skelbimo Ovoko nepriėmė. Seno skelbimo nekeičiau."
+                )
             if _photo_not_ready(exc) and attempt < 2:
                 time.sleep(2)
                 continue
@@ -362,8 +350,6 @@ def upload_draft(path: Path, client: RrrClient) -> dict[str, Any]:
     save_draft(path, draft)
     car_id = draft.get("detale", {}).get("car_id") or draft.get("automobilis", {}).get("ovoko_id")
     result: dict[str, Any] = {"part_id": part_id, "car_id": car_id}
-    if updated:
-        result["atnaujinta"] = True
     if str(created_part.get("status_code")) == "R202":
         result["perspejimas"] = _ovoko_warning(str(created_part.get("msg") or ""))
     return result
